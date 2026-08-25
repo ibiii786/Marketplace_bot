@@ -7,3 +7,5 @@ env/
 .env
 .pytest_cache/
 .DS_Store
+data/facebook_session.json
+data/*.json

@@ -44,6 +44,109 @@ DEFAULT_LOCATIONS = [
     "toronto",
 ]
 
+SESSION_FILE_PATH = os.path.join("data", "facebook_session.json")
+
+
+def is_session_saved(session_path: str = SESSION_FILE_PATH) -> bool:
+    """
+    Checks if a valid Facebook session state file exists on disk.
+    """
+    return os.path.exists(session_path) and os.path.getsize(session_path) > 10
+
+
+def clear_saved_session(session_path: str = SESSION_FILE_PATH) -> bool:
+    """
+    Deletes the saved Facebook session state file.
+    """
+    if os.path.exists(session_path):
+        try:
+            os.remove(session_path)
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def interactive_facebook_login(
+    session_path: str = SESSION_FILE_PATH,
+    wait_timeout_seconds: int = 180,
+) -> Dict[str, Any]:
+    """
+    Opens a visible Chromium browser window allowing the user to manually log in
+    to their Facebook account (supporting 2FA, approvals, etc.).
+    Once login is detected or finished, exports cookies and storage state to disk.
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(session_path)), exist_ok=True)
+    user_agent = get_random_user_agent()
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=False,
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--start-maximized",
+            ],
+        )
+        context = browser.new_context(
+            user_agent=user_agent,
+            viewport=None,
+            locale="en-US",
+        )
+        page = context.new_page()
+
+        try:
+            page.goto("https://www.facebook.com/login", timeout=45000)
+
+            # Wait loop checking if user logs in successfully
+            start_time = os.times().elapsed
+            logged_in = False
+
+            while (os.times().elapsed - start_time) < wait_timeout_seconds:
+                current_url = page.url.lower()
+
+                # Indicators of successful authentication
+                is_logged_in_url = ("facebook.com" in current_url) and ("login" not in current_url) and ("checkpoint" not in current_url)
+                has_nav = False
+                try:
+                    has_nav = page.locator('div[role="navigation"], [aria-label="Facebook"], [aria-label="Your profile"]').first.is_visible(timeout=1000)
+                except Exception:
+                    has_nav = False
+
+                if is_logged_in_url or has_nav:
+                    logged_in = True
+                    page.wait_for_timeout(3000)  # Allow cookies to settle
+                    break
+
+                page.wait_for_timeout(2000)
+
+            if logged_in:
+                context.storage_state(path=session_path)
+                return {
+                    "success": True,
+                    "message": "Facebook session successfully authenticated and saved locally!",
+                }
+            else:
+                # Save whatever state exists in case user reached another page
+                context.storage_state(path=session_path)
+                if is_session_saved(session_path):
+                    return {
+                        "success": True,
+                        "message": "Saved session state to disk.",
+                    }
+                return {
+                    "success": False,
+                    "message": "Login timeout reached without detecting active session.",
+                }
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Error during interactive login: {e}",
+            }
+        finally:
+            context.close()
+            browser.close()
+
 
 def get_random_user_agent() -> str:
     """Returns a random user agent from the pool."""
@@ -204,14 +307,19 @@ def run_scrape_session(
     rows_to_skip: int = 2,
     items_per_row: int = 4,
     scroll_cycles: int = 2,
+    session_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Spawns an isolated Playwright browser instance with realistic desktop headers,
-    executes scraping on the constructed URL, and returns organic listings.
+    loads authenticated Facebook session state if available, executes scraping on
+    the constructed URL, and returns organic listings.
     """
     target_url = build_marketplace_url(keyword, location)
     user_agent = get_random_user_agent()
     results: List[Dict[str, Any]] = []
+
+    if session_path is None and is_session_saved(SESSION_FILE_PATH):
+        session_path = SESSION_FILE_PATH
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -222,11 +330,15 @@ def run_scrape_session(
                 "--disable-dev-shm-usage",
             ],
         )
-        context: BrowserContext = browser.new_context(
-            user_agent=user_agent,
-            viewport={"width": 1440, "height": 900},
-            locale="en-US",
-        )
+        context_kwargs: Dict[str, Any] = {
+            "user_agent": user_agent,
+            "viewport": {"width": 1440, "height": 900},
+            "locale": "en-US",
+        }
+        if session_path and is_session_saved(session_path):
+            context_kwargs["storage_state"] = session_path
+
+        context: BrowserContext = browser.new_context(**context_kwargs)
         page = context.new_page()
 
         try:

@@ -74,6 +74,31 @@ def main():
     st.sidebar.title("🛒 Scraping Controls")
     st.sidebar.markdown("Configure target parameters and run local pipeline actions.")
 
+    # Facebook Authentication Session Controls
+    st.sidebar.subheader("👤 Facebook Authentication")
+    is_connected = scraper.is_session_saved()
+    if is_connected:
+        st.sidebar.success("🟢 Facebook Account Connected")
+        if st.sidebar.button("🔓 Clear Saved Session", use_container_width=True):
+            scraper.clear_saved_session()
+            st.sidebar.info("Session removed.")
+            st.rerun()
+    else:
+        st.sidebar.warning("🟡 Unauthenticated (Guest Mode)")
+        st.sidebar.caption("Log in once to access full Marketplace listings without IP blocks.")
+        if st.sidebar.button("🔑 Login to Facebook (One-Time)", use_container_width=True):
+            with st.spinner("Opening browser window... Please log in to your Facebook account."):
+                login_res = scraper.interactive_facebook_login()
+                if login_res["success"]:
+                    st.sidebar.success(login_res["message"])
+                    st.toast("Facebook authenticated successfully!", icon="✅")
+                    st.rerun()
+                else:
+                    st.sidebar.error(login_res["message"])
+
+    st.sidebar.markdown("---")
+    st.sidebar.subheader("🎯 Search Targeting")
+
     # Target Keyword & City Selection
     selected_keyword_preset = st.sidebar.selectbox(
         "Target Keyword",
