@@ -165,6 +165,27 @@ def build_marketplace_url(keyword: str, location: Optional[str] = None) -> str:
     return f"https://www.facebook.com/marketplace/search/?query={encoded_query}"
 
 
+# Global stop flag for responsive cancellation from UI
+_STOP_FLAG = False
+
+
+def request_stop() -> None:
+    """Signals any active scraping job to stop immediately and return collected items."""
+    global _STOP_FLAG
+    _STOP_FLAG = True
+
+
+def reset_stop() -> None:
+    """Resets the stop signal flag before starting a new scrape."""
+    global _STOP_FLAG
+    _STOP_FLAG = False
+
+
+def is_stop_requested() -> bool:
+    """Checks if a stop has been requested."""
+    return _STOP_FLAG
+
+
 def count_emojis_in_text(text: str) -> int:
     """
     Counts total emoji occurrences in a string using the emoji library.
@@ -187,6 +208,7 @@ def scrape_marketplace_page(
     """
     Navigates to the Marketplace URL, executes scrolling for lazy load,
     skips sponsored and sticky rows, and extracts organic listing data defensively.
+    Aborts gracefully if stop is requested.
     """
     organic_listings: List[Dict[str, Any]] = []
 
@@ -200,11 +222,17 @@ def scrape_marketplace_page(
 
         # Scroll down incrementally to trigger lazy loading
         for _ in range(scroll_cycles):
+            if is_stop_requested():
+                print("Scrape stopped by user during scroll.")
+                break
             try:
                 page.mouse.wheel(0, 2000)
                 page.wait_for_timeout(2000)
             except Exception:
                 break
+
+        if is_stop_requested():
+            return organic_listings
 
         # Locate listing cards
         listing_cards = page.locator('div[role="main"] div.x1i10hfl')
@@ -217,6 +245,10 @@ def scrape_marketplace_page(
 
         items_to_skip = rows_to_skip * items_per_row
         for i in range(count):
+            if is_stop_requested():
+                print("Scrape stopped by user during listing extraction.")
+                break
+
             if i < items_to_skip:
                 continue
 
@@ -314,6 +346,7 @@ def run_scrape_session(
     loads authenticated Facebook session state if available, executes scraping on
     the constructed URL, and returns organic listings.
     """
+    reset_stop()
     target_url = build_marketplace_url(keyword, location)
     user_agent = get_random_user_agent()
     results: List[Dict[str, Any]] = []

@@ -126,8 +126,16 @@ def main():
     st.sidebar.markdown("---")
     st.sidebar.subheader("⚡ Pipeline Actions")
 
-    # Action 1: Run Daily Scrape Pipeline
-    if st.sidebar.button("🚀 Run Daily Scrape Pipeline", use_container_width=True):
+    # Action 1: Run and Stop Pipeline Controls
+    col_start, col_stop = st.sidebar.columns([3, 2])
+    start_pipeline = col_start.button("🚀 Start Scrape", use_container_width=True)
+    stop_pipeline = col_stop.button("🛑 Stop", use_container_width=True)
+
+    if stop_pipeline:
+        scraper.request_stop()
+        st.sidebar.warning("🛑 Stop signal requested.")
+
+    if start_pipeline:
         if not target_keyword.strip():
             st.sidebar.error("Please provide a valid keyword.")
         else:
@@ -146,7 +154,12 @@ def main():
                         scroll_cycles=scroll_cycles,
                     )
                     progress_bar.progress(50)
-                    status_text.text(f"Scraped {len(scraped_items)} organic listings. Inserting to database...")
+
+                    was_stopped = scraper.is_stop_requested()
+                    if was_stopped:
+                        status_text.text(f"Scrape halted early. Saving {len(scraped_items)} captured listings...")
+                    else:
+                        status_text.text(f"Scraped {len(scraped_items)} organic listings. Inserting to database...")
 
                     inserted_records = []
                     existing_hashes = db.get_existing_hashes()
@@ -184,13 +197,22 @@ def main():
                     status_text.empty()
                     progress_bar.empty()
 
-                    st.toast(
-                        f"Pipeline complete! {len(inserted_records)} listings and {len(processed_images)} unique images stored.",
-                        icon="✅",
-                    )
-                    st.success(
-                        f"Successfully scraped **{len(inserted_records)}** listings and stored **{len(processed_images)}** unique images."
-                    )
+                    if was_stopped:
+                        st.toast(
+                            f"Scrape stopped early! Saved {len(inserted_records)} listings and {len(processed_images)} unique images.",
+                            icon="⚠️",
+                        )
+                        st.warning(
+                            f"🛑 Scrape stopped by user. Safely stored **{len(inserted_records)}** listings and **{len(processed_images)}** images."
+                        )
+                    else:
+                        st.toast(
+                            f"Pipeline complete! {len(inserted_records)} listings and {len(processed_images)} unique images stored.",
+                            icon="✅",
+                        )
+                        st.success(
+                            f"Successfully scraped **{len(inserted_records)}** listings and stored **{len(processed_images)}** unique images."
+                        )
                 except Exception as e:
                     st.sidebar.error(f"Pipeline execution error: {e}")
                     st.error(f"Scraping error: {e}")
